@@ -1,6 +1,6 @@
 # Blackjack
 
-Blackjack para la terminal hecho en Rust.
+Blackjack para terminal hecho en Rust.
 
 Tiene dos modos de juego:
 - 1 (Contra la máquina): Juegas contra un bot que decide cuándo pedir carta.
