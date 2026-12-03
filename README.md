@@ -21,7 +21,7 @@ Tiene dos modos de juego:
    - [`main`](#main)
 5. [Cómo va la partida](#5-cómo-va-la-partida)
 6. [Reglas](#6-reglas)
-7. [Lo del As](#7-lo-del-as)
+7. [El As](#7-el-as)
 8. [Glosario](#8-glosario)
 
 ---
@@ -32,23 +32,21 @@ Tiene dos modos de juego:
 - El crate `rand` en **0.9 o superior**, porque `random_range` no existe en 0.8.
 - Una fuente de terminal que dibuje los símbolos de baraja. Si no, se ven cuadros.
 
-```bash
-cargo run --release
-```
+    cargo run --release
 
 ---
 
 ## 2. Estructura
 
-```
-blackjack/
-├── Cargo.toml
-└── src/
-    ├── main.rs     # entrada, bucle de juego, reparto, puntos
-    └── cards.rs    # baraja, marcadores y shuffle
-```
+    blackjack/
+    ├── Cargo.toml
+    └── src/
+        ├── main.rs     # entrada, bucle de juego, reparto, puntos
+        └── cards.rs    # baraja, marcadores y shuffle
 
-`cards.rs` guarda los datos y `main.rs` la lógica.
+`cards.rs` guarda los datos y `main.rs` la lógica. Los marcadores `PLAYER`, `BOT`
+y `STREAK` son estáticos mutables y se tocan desde bloques `unsafe` con
+`&raw mut`.
 
 ---
 
@@ -67,9 +65,7 @@ así que quedan 13 por palo.
 
 ### `cards::shuffle`
 
-```rust
-pub fn shuffle(deck: &mut Vec<char>) -> (char, u8)
-```
+    pub fn shuffle(deck: &mut Vec<char>) -> (char, u8)
 
 Coge la baraja prestada, calcula `len - 1` y saca un número en `1..=len-1`.
 Devuelve la tupla `(carta, índice)`. No borra nada, de eso se encarga `delete`.
@@ -77,30 +73,31 @@ Si la baraja se queda vacía, `len - 1` revienta.
 
 ### `delete`
 
-```rust
-fn delete(deck: &mut Vec<char>, index: u8)
-```
+    fn delete(deck: &mut Vec<char>, index: u8)
 
 Hace `deck.remove(index as usize)` para que la carta no vuelva a salir. El índice
 sale siempre del `shuffle` de justo antes, así que las dos llamadas van juntas.
 
 ### `points`
 
-```rust
-fn points(who: *mut u8, card: char, bot: bool)
-```
+    fn points(who: *mut u8, ases: *mut u8, card: char) -> Option<bool>
 
-Recibe un puntero al marcador, la carta y si es el bot. Compara la carta con
-`matches!` por rango y suma su valor. Si es un As y es el jugador, pregunta si
-quiere `1` o `11`; si es el bot, decide solo (`11` cuando va por ≤ 10 y `1` si
-no) y lo dice por pantalla. Modifica el marcador por el puntero y escribe en
-stdout.
+Recibe un puntero al marcador, un puntero al contador de ases y la carta.
+Compara la carta con `matches!` por rango y suma su valor por el puntero.
+
+El As es el único caso con lógica: si el marcador va por ≤ 11 suma `11` e
+incrementa el contador de ases; si no, suma `1`. Avisa por pantalla de lo que
+hace. La carta `'z'` es un valor centinela: no suma, solo sirve para que, cuando
+el marcador pasa de 21 y hay al menos un as contado como 11, reste `10` y
+decremente el contador (es decir, rebaja un As de 11 a 1).
+
+Devuelve `None` cuando ha aplicado la carta, `Some(true)` si le llega un As que no
+puede procesar y `Some(false)` para una carta desconocida. El llamador ignora el
+retorno.
 
 ### `refill`
 
-```rust
-fn refill(deck, player_cards, bot_cards, players: &String, first_refill: bool)
-```
+    fn refill(deck, player_cards, bot_cards, players: &String, first_refill: bool)
 
 Hace cuatro cosas a la vez:
 
@@ -116,36 +113,43 @@ Hace cuatro cosas a la vez:
 Pide el modo, limpia la pantalla y entra en un `loop` sin condición de salida.
 Cada vuelta reparte, deja jugar los turnos y le pasa el cierre de ronda a
 `refill`. La única forma de salir es responder `n`, que llama a `exit(0)`.
+También declara el contador `ases`, que se pone a 0 antes del turno del bot.
 
 ---
 
 ## 5. Cómo va la partida
 
-```
-inicio
-  └─ limpiar pantalla, mostrar banner
-  └─ pedir jugadores (bucle hasta "1" o "2")
-  └─ loop de ronda
-       ├─ vectores nuevos de deck / player_cards / bot_cards
-       ├─ refill(..., true)
-       ├─ mostrar banner y racha
-       ├─ repartir 2 cartas al jugador
-       ├─ turno del jugador: s/n hasta plantarse o llegar a 21
-       ├─ "Turno del BOT" y 2 cartas al rival
-       ├─ turno del rival (el bot solo pide, o juega el humano 2)
-       └─ refill(..., false)
-            ├─ enseñar manos y puntos
-            ├─ decidir ganador o empate y tocar STREAK
-            ├─ preguntar si seguimos
-            └─ PLAYER = 0, BOT = 0
-```
+    inicio
+      └─ limpiar pantalla, mostrar banner
+      └─ pedir jugadores (bucle hasta "1" o "2")
+      └─ loop de ronda
+           ├─ vectores nuevos de deck / player_cards / bot_cards
+           ├─ refill(..., true)
+           ├─ mostrar banner y racha
+           ├─ repartir 2 cartas al jugador
+           ├─ turno del jugador: s/n hasta plantarse, llegar a 21 o pasarse
+           ├─ ases = 0
+           ├─ "Turno del BOT" y 2 cartas al rival
+           ├─ turno del rival
+           │    ├─ bot: se planta si tiene 21 o más, si va por delante del jugador
+           │    │       o si el jugador se ha pasado; si se pasa con un as de 11,
+           │    │       lo rebaja a 1 y vuelve a decidir; en otro caso roba
+           │    └─ jugador 2: s/n hasta plantarse, llegar a 21 o pasarse
+           └─ refill(..., false)
+                ├─ enseñar manos y puntos
+                ├─ decidir ganador o empate y tocar STREAK
+                ├─ preguntar si seguimos
+                └─ PLAYER = 0, BOT = 0
+
+El bot imprime sus cartas y espera un segundo entre acciones para que se vea el
+turno.
 
 ---
 
 ## 6. Reglas
 
-- El As vale 1 u 11, a elección del humano y automático en el bot. Del 2 al 9 su
-  valor, y 10/J/Q/K valen 10.
+- El As vale 1 u 11, automático en ambos lados según el total y el contador de
+  ases. Del 2 al 9 su valor, y 10/J/Q/K valen 10.
 - El turno acaba al plantarse, al llegar a 21 o al pasarse.
 - Ganas si `PLAYER <= 21` y (`PLAYER > BOT` o `BOT > 21`). Pierdes si `BOT <= 21`
   y (`BOT > PLAYER` o `PLAYER > 21`). El resto es empate.
@@ -153,15 +157,20 @@ inicio
 
 ---
 
-## 7. El valor del As
+## 7. El As
 
-El valor del As se elige en el momento y **ya no se puede cambiar**. `points` lo
-suma directo al marcador y no guarda nada para poder volver atrás, así que si
-tienes 15 y eliges 11 te plantas en 26 y pierdes la ronda sin poder corregirlo.
+El As no se pregunta: se cuenta como `11` mientras el marcador no pase de 11 y
+como `1` en cuanto pase de ahí. Cada vez que se suma un `11` se incrementa el
+contador `ases`.
 
-El bot tampoco se libra: usa `11` con tal de ir por ≤ 10 y se pasa igual cuando
-recibe otro As más adelante. Lo suyo sería sumar siempre 11 y restar 10 por cada
-As mientras el total pase de 21, en vez de preguntar.
+Cuando el marcador se pasa de 21 y el contador tiene al menos un as, se llama a
+`points` con `'z'`: resta `10` y decrementa el contador, o sea, convierte ese As
+en `1`. Esto lo hacen tanto el jugador como el bot.
+
+Ojo con el contador: `ases` es una sola variable global para las dos manos y solo
+se reinicia justo antes del turno del bot, no al empezar el turno del jugador. En
+la primera ronda no importa porque arranca en 0, pero a partir de la segunda el
+turno del jugador hereda el contador que dejó el bot en la ronda anterior.
 
 ---
 
